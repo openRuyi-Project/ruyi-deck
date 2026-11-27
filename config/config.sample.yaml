@@ -1,0 +1,68 @@
+version: 1
+timezone: "UTC+08:00"
+
+paths:
+  repo_root: /srv/boat
+  releases_root: /srv/releases
+  archive_root: /srv/archive
+  staging_root: /srv/releases/.staging
+
+layout:
+  repo:
+    rolling: creek
+  releases:
+    rolling: creek
+  archive:
+    repo_root: anchorage
+    repo:
+      rolling: creek
+
+targets:
+  rva20:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: rva20
+    dailybuild:
+      enabled: true
+      ovmf_base_url: "https://repo.example.org/openruyi/rva20/riscv64/"
+  rva23:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: riscv64
+    dailybuild:
+      enabled: true
+      ovmf_base_url: "https://repo.example.org/openruyi/riscv64/riscv64/"
+  x86_64:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: x86_64
+    dailybuild:
+      enabled: false
+
+sources:
+  repo:
+    rolling_base_url: "https://repo.example.org/openruyi/"
+  dailybuild:
+    build_base_url: "https://images.example.org/"
+    github:
+      owner: openRuyi-Project
+      repository: openRuyi-zero
+      workflow: build.yml
+      artifact_name: output
+      token: ""
+    github_release:
+      owner: openRuyi-Project
+      repository: kiwi-image
+      token: ""
+
+dailybuild:
+  current_link: current
+  channel: Creek
+
+retention:
+  dailybuild_days: 7
+
+artifact_manifest: dailybuild-artifacts.sample.yaml

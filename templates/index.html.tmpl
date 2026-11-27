@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>openRuyi {{.channel}} Dailybuild {{.release}} ({{.target_upper}})</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ffffff;
+      --fg: #1f2328;
+      --muted: #656d76;
+      --border: #d0d7de;
+      --row-hover: #f6f8fa;
+      --link: #0969da;
+      --warn-bg: #fff8c5;
+      --warn-border: #d4a72c;
+      --warn-fg: #4d2d00;
+    }
+    body {
+      margin: 0;
+      padding: 2rem 1.5rem;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      line-height: 1.5;
+    }
+    main {
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+    h1 {
+      margin: 0 0 0.5rem 0;
+      font-size: 1.75rem;
+    }
+    .subtitle {
+      margin: 0 0 1rem 0;
+      color: var(--muted);
+    }
+    .path-bar {
+      margin: 0 0 1.25rem 0;
+      padding: 0.6rem 0.9rem;
+      background: var(--row-hover);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9rem;
+    }
+    .warning {
+      margin: 0 0 1.25rem 0;
+      padding: 0.75rem 1rem;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      border-radius: 6px;
+      color: var(--warn-fg);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 2rem;
+    }
+    th, td {
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      font-weight: 600;
+      background: var(--row-hover);
+    }
+    tbody tr:hover {
+      background: var(--row-hover);
+    }
+    a {
+      color: var(--link);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9rem;
+    }
+    .missing {
+      color: var(--muted);
+    }
+    footer {
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    footer p {
+      margin: 0.25rem 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>openRuyi {{.channel}} Dailybuild {{.release}} &mdash; {{.target_upper}}</h1>
+    <p class="subtitle">
+      Dailybuild release artifacts for channel <strong>{{.channel}}</strong>, target <strong>{{.target}}</strong> ({{.target_upper}}), build date <strong>{{.release}}</strong>.
+    </p>
+    <div class="path-bar">Index of {{.path}}</div>
+    {{- if .missing_targets}}
+    <div class="warning" role="alert">
+      <strong>Warning:</strong> Dailybuild {{.release}} is incomplete. Missing targets: {{.missing_targets}}
+    </div>
+    {{- end}}
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Last modified</th>
+          <th>Size</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono"><a href="../">Parent Directory</a></td>
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>
+        {{- range .files}}
+        <tr>
+          <td class="mono">
+            {{- if .Exists -}}
+              <a href="{{.Name}}">{{.Name}}</a>
+            {{- else -}}
+              <span class="missing">{{.Name}}</span>
+            {{- end -}}
+          </td>
+          <td class="mono">{{.LastModified}}</td>
+          <td class="mono">{{.Size}}</td>
+          <td>{{.Description}}</td>
+        </tr>
+        {{- end}}
+      </tbody>
+    </table>
+    <footer>
+      <p>&copy; {{.copyright_year}} openRuyi Project Contributors. Hosted with support from <a href="https://www.iscas.ac.cn/">ISCAS</a> (Institute of Software, Chinese Academy of Sciences).</p>
+      <p><a href="https://beian.miit.gov.cn/">ICP Filing / 工业和信息化部政务服务平台备案</a></p>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,51 @@
+version: 1
+timezone: "Asia/Taipei"
+
+paths:
+  repo_root: ./data/boat
+  releases_root: ./data/releases
+  archive_root: ./data/archive
+  staging_root: ./data/releases/.staging
+
+targets:
+  rva20:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: rva20
+    dailybuild:
+      enabled: true
+      ovmf_base_url: "https://fixture.invalid/repo/rva20/riscv64/"
+  rva23:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: riscv64
+    dailybuild:
+      enabled: true
+      ovmf_base_url: "https://fixture.invalid/repo/riscv64/riscv64/"
+  x86_64:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: x86_64
+    dailybuild:
+      enabled: false
+
+sources:
+  repo:
+    rolling_base_url: "https://fixture.invalid/repo/"
+  dailybuild:
+    build_base_url: "https://fixture.invalid/images/"
+    github:
+      owner: fixture-org
+      repository: fixture-zero
+      workflow: build.yml
+      artifact_name: output
+      token: ""
+    github_release:
+      owner: fixture-org
+      repository: fixture-kiwi
+      token: ""
+
+artifact_manifest: valid-manifest.yaml

@@ -1,0 +1,12 @@
+# Build outputs
+/bin/
+
+# Local deployment configs (may contain tokens/secrets)
+/config/config.yaml
+/config/dailybuild-artifacts.yaml
+
+# Local database, screenshots, secrets, temp files
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store

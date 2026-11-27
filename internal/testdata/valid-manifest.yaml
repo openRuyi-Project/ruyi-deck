@@ -1,0 +1,53 @@
+version: 1
+artifacts:
+  - id: rootfs
+    filename: "openRuyi-{date}-{target}-rootfs.tar"
+    description: "Container Edition (rootfs)"
+    required: true
+    sources:
+      rva20:
+        type: static
+        path: "openruyi:/mkosi/rva20/openruyi-rootfs_riscv64.tar"
+      rva23:
+        type: static
+        url: "https://fixture.invalid/direct/rva23-rootfs.tar"
+
+  - id: server-dvd
+    filename: "openRuyi-{date}-Server-dvd.iso"
+    description: "Server Edition (ISO)"
+    required: true
+    sources:
+      rva20:
+        type: github_release
+        match: "openRuyi-installiso_rva20.riscv64-*.iso"
+      rva23:
+        type: github_release
+        match: "openRuyi-installiso_rva23.riscv64-*.iso"
+
+  - id: zero-kernel
+    filename: "openRuyi-{date}-zero.kernel"
+    description: "Zero Edition - Kernel"
+    required: false
+    sources:
+      rva20:
+        type: github
+        match: "openruyi-linux-core-vmlinuz-*"
+      rva23:
+        type: github
+        match: "openruyi-linux-core-vmlinuz-*"
+
+  - id: ovmf-code
+    filename: "RISCV_VIRT_CODE.fd"
+    description: "RISC-V virtual firmware code"
+    required: false
+    sources:
+      rva20:
+        type: rpm
+        package: ovmf
+        architecture: riscv64
+        internal_path: usr/share/ovmf/virt_code.fd
+      rva23:
+        type: rpm
+        package: ovmf
+        architecture: riscv64
+        internal_path: usr/share/ovmf/virt_code.fd
