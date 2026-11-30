@@ -140,13 +140,18 @@ func renderTargetIndexHTML(cfg *config.Config, targetDir, dateStr, target string
 		Description:  "SHA-256 checksums",
 	})
 
+	icpNumber := ""
+	if cfg.ICP.Enabled {
+		icpNumber = cfg.ICP.Number
+	}
+
 	data := map[string]any{
 		"release":         dateStr,
 		"target":          target,
 		"target_upper":    strings.ToUpper(target),
 		"channel":         cfg.Dailybuild.Channel,
 		"copyright_year":  copyrightYear,
-		"path":            fmt.Sprintf("/%s/%s/%s", cfg.Layout.Releases.Rolling, dateStr, target),
+		"icp_number":      icpNumber,
 		"files":           rows,
 		"missing_targets": strings.Join(missingTargets, ", "),
 	}

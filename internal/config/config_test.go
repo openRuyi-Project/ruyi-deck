@@ -30,6 +30,9 @@ func TestLoadSampleConfigAndManifest(t *testing.T) {
 	if cfg.Retention.DailybuildDays != 7 {
 		t.Errorf("DailybuildDays = %d, want 7", cfg.Retention.DailybuildDays)
 	}
+	if cfg.ICP.Enabled || cfg.ICP.Number != "" {
+		t.Errorf("sample config ICP = %+v, want disabled with empty number", cfg.ICP)
+	}
 	if cfg.Sources.Dailybuild.GitHub.Token != "" || cfg.Sources.Dailybuild.GitHubRelease.Token != "" {
 		t.Fatal("sample config tokens must remain empty")
 	}
@@ -80,6 +83,9 @@ func TestLoadFixtureAndDefaults(t *testing.T) {
 	}
 	if cfg.Retention.DailybuildDays != DefaultRetentionDays {
 		t.Errorf("default Retention = %d, want %d", cfg.Retention.DailybuildDays, DefaultRetentionDays)
+	}
+	if cfg.ICP.Enabled || cfg.ICP.Number != "" {
+		t.Errorf("default ICP = %+v, want disabled with empty number", cfg.ICP)
 	}
 	if cfg.Location.String() != "Asia/Taipei" {
 		t.Errorf("Location = %q, want Asia/Taipei", cfg.Location.String())
@@ -191,6 +197,54 @@ sources:
 			cfgYAML:  baseConfig + "retention:\n  dailybuild_days: 36501\n",
 			manYAML:  baseManifest,
 			wantText: "dailybuild_days",
+		},
+		{
+			name:     "icp null rejected",
+			cfgYAML:  baseConfig + "icp: null\n",
+			manYAML:  baseManifest,
+			wantText: "icp must not be null",
+		},
+		{
+			name:     "icp enabled null rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: null\n",
+			manYAML:  baseManifest,
+			wantText: "icp.enabled must not be null",
+		},
+		{
+			name:     "icp enabled without number rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: true\n",
+			manYAML:  baseManifest,
+			wantText: "icp.number is required",
+		},
+		{
+			name:     "icp enabled with empty number rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: true\n  number: \"\"\n",
+			manYAML:  baseManifest,
+			wantText: "icp.number is required",
+		},
+		{
+			name:     "icp enabled with blank number rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: true\n  number: \"   \"\n",
+			manYAML:  baseManifest,
+			wantText: "icp.number is required",
+		},
+		{
+			name:     "icp number null rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: false\n  number: null\n",
+			manYAML:  baseManifest,
+			wantText: "icp.number must not be null",
+		},
+		{
+			name:     "icp number with control char rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: true\n  number: \"line1\\nline2\"\n",
+			manYAML:  baseManifest,
+			wantText: "control characters",
+		},
+		{
+			name:     "icp unknown url field rejected",
+			cfgYAML:  baseConfig + "icp:\n  enabled: true\n  number: \"京ICP备00000000号-1\"\n  url: \"https://example.invalid/\"\n",
+			manYAML:  baseManifest,
+			wantText: "url",
 		},
 		{
 			name:     "overlapping repo and releases roots",
@@ -464,5 +518,90 @@ func TestTargetSelectionAndSorting(t *testing.T) {
 		if _, err := cfg.SelectDailybuildTargets(bad, true); err == nil {
 			t.Errorf("SelectDailybuildTargets(%q) expected error, got nil", bad)
 		}
+	}
+}
+
+func TestLoadICPConfig(t *testing.T) {
+	baseManifest := `version: 1
+artifacts:
+  - id: rootfs
+    filename: "openRuyi-{date}-rootfs.tar"
+    description: "rootfs"
+    required: true
+    sources:
+      rva20:
+        type: static
+        url: "https://example.invalid/rva20.tar"
+`
+	baseConfig := `version: 1
+paths:
+  repo_root: /srv/boat
+  releases_root: /srv/releases
+  archive_root: /srv/archive
+  staging_root: /srv/releases/.staging
+targets:
+  rva20:
+    enabled: true
+    repo:
+      enabled: true
+      source_path: rva20
+    dailybuild:
+      enabled: true
+sources:
+  repo:
+    rolling_base_url: "https://example.invalid/repo/"
+`
+
+	cases := []struct {
+		name        string
+		icpYAML     string
+		wantEnabled bool
+		wantNumber  string
+	}{
+		{
+			name:        "empty icp mapping defaults to disabled",
+			icpYAML:     "icp: {}\n",
+			wantEnabled: false,
+			wantNumber:  "",
+		},
+		{
+			name:        "disabled without number",
+			icpYAML:     "icp:\n  enabled: false\n",
+			wantEnabled: false,
+			wantNumber:  "",
+		},
+		{
+			name:        "disabled preserves configured number",
+			icpYAML:     "icp:\n  enabled: false\n  number: \"京ICP备00000000号-1\"\n",
+			wantEnabled: false,
+			wantNumber:  "京ICP备00000000号-1",
+		},
+		{
+			name:        "enabled trims surrounding spaces",
+			icpYAML:     "icp:\n  enabled: true\n  number: \"  京ICP备00000000号-1  \"\n",
+			wantEnabled: true,
+			wantNumber:  "京ICP备00000000号-1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfgPath := filepath.Join(dir, "config.yaml")
+			manPath := filepath.Join(dir, DefaultManifestFile)
+			if err := os.WriteFile(cfgPath, []byte(baseConfig+tc.icpYAML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(manPath, []byte(baseManifest), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(cfgPath)
+			if err != nil {
+				t.Fatalf("Load failed: %v", err)
+			}
+			if cfg.ICP.Enabled != tc.wantEnabled || cfg.ICP.Number != tc.wantNumber {
+				t.Errorf("cfg.ICP = %+v, want {Enabled:%v Number:%q}", cfg.ICP, tc.wantEnabled, tc.wantNumber)
+			}
+		})
 	}
 }

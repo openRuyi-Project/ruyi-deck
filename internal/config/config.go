@@ -76,6 +76,7 @@ type Config struct {
 	Sources          SourcesConfig
 	Dailybuild       DailybuildConfig
 	Retention        RetentionConfig
+	ICP              ICPConfig
 	ArtifactManifest string
 	Manifest         Manifest
 }
@@ -175,6 +176,14 @@ type RetentionConfig struct {
 	DailybuildDays int
 }
 
+// ICPConfig stores optional ICP filing notice settings rendered in generated
+// HTML footers. When Enabled is true, Number must be non-empty; the filing
+// link target is fixed in the HTML template and is not configurable.
+type ICPConfig struct {
+	Enabled bool
+	Number  string
+}
+
 // Manifest is the validated Dailybuild artifact manifest.
 type Manifest struct {
 	Version   int
@@ -211,6 +220,7 @@ type rawConfig struct {
 	Sources          rawSourcesConfig           `yaml:"sources"`
 	Dailybuild       rawDailybuildConfig        `yaml:"dailybuild"`
 	Retention        rawRetentionConfig         `yaml:"retention"`
+	ICP              rawICPConfig               `yaml:"icp"`
 	ArtifactManifest *string                    `yaml:"artifact_manifest"`
 }
 
@@ -292,6 +302,11 @@ type rawDailybuildConfig struct {
 
 type rawRetentionConfig struct {
 	DailybuildDays *int `yaml:"dailybuild_days"`
+}
+
+type rawICPConfig struct {
+	Enabled *bool   `yaml:"enabled"`
+	Number  *string `yaml:"number"`
 }
 
 type rawManifest struct {
@@ -441,6 +456,11 @@ func buildAndValidateConfig(absConfigPath, configDir string, root *yaml.Node, ra
 		return nil, fmt.Errorf("retention.dailybuild_days %d must be between %d and %d", retentionDays, MinRetentionDays, MaxRetentionDays)
 	}
 
+	icp, err := validateICPConfig(root, raw.ICP)
+	if err != nil {
+		return nil, err
+	}
+
 	paths, err := validatePaths(configDir, raw.Paths, releasesRolling)
 	if err != nil {
 		return nil, err
@@ -559,7 +579,45 @@ func buildAndValidateConfig(absConfigPath, configDir string, root *yaml.Node, ra
 		Retention: RetentionConfig{
 			DailybuildDays: retentionDays,
 		},
+		ICP:              icp,
 		ArtifactManifest: manifestRel,
+	}, nil
+}
+
+// validateICPConfig validates the optional top-level icp section. It defaults
+// to disabled when omitted and requires a non-blank filing number without
+// control characters whenever icp.enabled is true.
+func validateICPConfig(root *yaml.Node, raw rawICPConfig) (ICPConfig, error) {
+	if icpNode, ok := lookupYAMLKey(root, "icp"); ok && isYAMLNull(icpNode) {
+		return ICPConfig{}, errors.New("icp must not be null")
+	}
+
+	enabled := false
+	if enabledNode, ok := lookupYAMLKey(root, "icp", "enabled"); ok {
+		if isYAMLNull(enabledNode) || raw.Enabled == nil {
+			return ICPConfig{}, errors.New("icp.enabled must not be null")
+		}
+		enabled = *raw.Enabled
+	}
+
+	var number string
+	if numberNode, ok := lookupYAMLKey(root, "icp", "number"); ok {
+		if isYAMLNull(numberNode) || raw.Number == nil {
+			return ICPConfig{}, errors.New("icp.number must not be null")
+		}
+		if hasControlChars(*raw.Number) {
+			return ICPConfig{}, errors.New("icp.number must not contain control characters")
+		}
+		number = strings.TrimSpace(*raw.Number)
+	}
+
+	if enabled && number == "" {
+		return ICPConfig{}, errors.New("icp.number is required when icp.enabled is true")
+	}
+
+	return ICPConfig{
+		Enabled: enabled,
+		Number:  number,
 	}, nil
 }
 

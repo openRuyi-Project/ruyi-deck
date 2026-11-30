@@ -37,15 +37,6 @@
       margin: 0 0 1rem 0;
       color: var(--muted);
     }
-    .path-bar {
-      margin: 0 0 1.25rem 0;
-      padding: 0.6rem 0.9rem;
-      background: var(--row-hover);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.9rem;
-    }
     .warning {
       margin: 0 0 1.25rem 0;
       padding: 0.75rem 1rem;
@@ -103,7 +94,6 @@
     <p class="subtitle">
       Dailybuild release artifacts for channel <strong>{{.channel}}</strong>, target <strong>{{.target}}</strong> ({{.target_upper}}), build date <strong>{{.release}}</strong>.
     </p>
-    <div class="path-bar">Index of {{.path}}</div>
     {{- if .missing_targets}}
     <div class="warning" role="alert">
       <strong>Warning:</strong> Dailybuild {{.release}} is incomplete. Missing targets: {{.missing_targets}}
@@ -142,8 +132,10 @@
       </tbody>
     </table>
     <footer>
-      <p>&copy; {{.copyright_year}} openRuyi Project Contributors. Hosted with support from <a href="https://www.iscas.ac.cn/">ISCAS</a> (Institute of Software, Chinese Academy of Sciences).</p>
-      <p><a href="https://beian.miit.gov.cn/">ICP Filing / 工业和信息化部政务服务平台备案</a></p>
+      <p>&copy; {{.copyright_year}} openRuyi Project Contributors.</p>
+      {{- if .icp_number}}
+      <p><a href="https://beian.miit.gov.cn/">{{.icp_number}}</a></p>
+      {{- end}}
     </footer>
   </main>
 </body>

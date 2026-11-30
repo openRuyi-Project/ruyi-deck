@@ -169,6 +169,11 @@ func TestDailybuildPartialPublishSupplementIndexRefreshAndChecksums(t *testing.T
 	if !strings.Contains(string(idx23Before), `<span class="missing">openRuyi-2026-11-12-extra.bin</span>`) {
 		t.Errorf("rva23 index.html should show missing optional artifact in gray span")
 	}
+	for _, unwanted := range []string{"Index of", "path-bar", "ISCAS", "beian.miit.gov.cn"} {
+		if strings.Contains(string(idx23Before), unwanted) {
+			t.Errorf("rva23 index.html must not contain %q", unwanted)
+		}
+	}
 
 	// Verify current -> 2026-11-12.
 	linkTarget, err := os.Readlink(filepath.Join(cfg.RollingReleasesDir(), "current"))
@@ -422,5 +427,75 @@ func TestDailybuildAllOptionalZeroArtifactsRefusedAndPartialFailure(t *testing.T
 	gotCurrent, err := os.Readlink(filepath.Join(cfg.RollingReleasesDir(), "current"))
 	if err != nil || gotCurrent != "2026-11-12" {
 		t.Fatalf("current = %q (err=%v), want 2026-11-12", gotCurrent, err)
+	}
+}
+
+func TestDailybuildIndexHTMLICPFooter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rva23/rootfs.tar" {
+			_, _ = w.Write([]byte("rva23-rootfs"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	cases := []struct {
+		name        string
+		icp         config.ICPConfig
+		wantContain string
+		wantAbsent  []string
+	}{
+		{
+			name: "icp enabled renders filing link",
+			icp: config.ICPConfig{
+				Enabled: true,
+				Number:  "京ICP备00000000号-1",
+			},
+			wantContain: `<a href="https://beian.miit.gov.cn/">京ICP备00000000号-1</a>`,
+			wantAbsent:  []string{"Index of", "path-bar", "ISCAS", "iscas.ac.cn"},
+		},
+		{
+			name: "icp disabled omits filing link even when number is set",
+			icp: config.ICPConfig{
+				Enabled: false,
+				Number:  "京ICP备00000000号-1",
+			},
+			wantContain: "&copy; 2026 openRuyi Project Contributors.",
+			wantAbsent:  []string{"beian.miit.gov.cn", "京ICP备00000000号-1", "Index of", "ISCAS"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newDailybuildTestConfig(t, srv.URL, func(c *config.Config) {
+				c.ICP = tc.icp
+			})
+			fixedNow := func() time.Time { return time.Date(2026, 11, 12, 10, 0, 0, 0, cfg.Location) }
+			err := Create(context.Background(), Options{
+				Config:     cfg,
+				Targets:    []string{config.TargetRVA23},
+				Date:       "2026-11-12",
+				HTTPClient: srv.Client(),
+				Now:        fixedNow,
+			})
+			if err != nil {
+				t.Fatalf("Create failed: %v", err)
+			}
+
+			idxBytes, err := os.ReadFile(filepath.Join(cfg.RollingReleasesDir(), "2026-11-12", "rva23", "index.html"))
+			if err != nil {
+				t.Fatalf("read index.html: %v", err)
+			}
+			html := string(idxBytes)
+			if !strings.Contains(html, tc.wantContain) {
+				t.Errorf("index.html missing %q", tc.wantContain)
+			}
+			for _, unwanted := range tc.wantAbsent {
+				if strings.Contains(html, unwanted) {
+					t.Errorf("index.html must not contain %q", unwanted)
+				}
+			}
+		})
 	}
 }

@@ -65,4 +65,8 @@ dailybuild:
 retention:
   dailybuild_days: 7
 
+icp:
+  enabled: false
+  number: ""
+
 artifact_manifest: dailybuild-artifacts.sample.yaml
