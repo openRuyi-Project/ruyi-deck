@@ -28,7 +28,15 @@ const (
 	SyncModeIncremental SyncMode = "incremental"
 )
 
-const tempPlaceholderDirName = ".reposync-EXAMPLE"
+const (
+	tempPlaceholderDirName = ".reposync-EXAMPLE"
+
+	// dnfReleaseverArg disables DNF 4 host rpmdb releasever auto-detection so
+	// non-root users can run reposync on hosts without a readable /var/lib/rpm.
+	// ruyi-deck always passes explicit repo URLs via --repofrompath and does
+	// not depend on the host $releasever variable.
+	dnfReleaseverArg = "--releasever=0"
+)
 
 // SyncOptions configures a Rolling Repo sync invocation.
 type SyncOptions struct {
@@ -477,8 +485,12 @@ func runArchiveTarget(ctx context.Context, runner process.Runner, out io.Writer,
 	return nil
 }
 
+// buildReposyncArgs builds DNF 4 reposync arguments for a single target.
+// It places dnfReleaseverArg before the reposync subcommand to skip host rpmdb
+// detection, and limits syncing to target using --repofrompath and --repoid.
 func buildReposyncArgs(target, sourceURL, downloadPath string, deleteFlag bool) []string {
 	args := []string{
+		dnfReleaseverArg,
 		fmt.Sprintf("--repofrompath=%s,%s", target, sourceURL),
 		fmt.Sprintf("--setopt=%s.skip_if_unavailable=False", target),
 		"reposync",
@@ -492,13 +504,16 @@ func buildReposyncArgs(target, sourceURL, downloadPath string, deleteFlag bool) 
 	return args
 }
 
+// checkReposyncPlugin verifies that the DNF 4 reposync plugin is available
+// without reading the host rpmdb.
 func checkReposyncPlugin(ctx context.Context, runner process.Runner) error {
+	args := []string{dnfReleaseverArg, "reposync", "--help"}
 	if err := runner.Run(ctx, process.Spec{
 		Name:   "dnf",
-		Args:   []string{"reposync", "--help"},
+		Args:   args,
 		Stdout: io.Discard,
 	}); err != nil {
-		return fmt.Errorf("DNF reposync plugin check failed (dnf reposync --help): %w", err)
+		return fmt.Errorf("DNF reposync plugin check failed (dnf %s): %w", strings.Join(args, " "), err)
 	}
 	return nil
 }
@@ -511,7 +526,7 @@ func archiveDateDir(archiveRoot, dateStr string) string {
 func printSyncDryRun(out io.Writer, rollingRoot string, plans []syncTargetPlan) {
 	fmt.Fprintf(out, "[DRY-RUN] Rolling Repo Sync\n")
 	fmt.Fprintf(out, "Rolling repo root: %s\n", rollingRoot)
-	fmt.Fprintf(out, "Note: DNF reposync plugin check (dnf reposync --help) is skipped in --dry-run and runs during real execution.\n")
+	fmt.Fprintf(out, "Note: DNF reposync plugin check (dnf %s reposync --help) is skipped in --dry-run and runs during real execution.\n", dnfReleaseverArg)
 	for _, p := range plans {
 		fmt.Fprintf(out, "\nTarget: %s\n", p.Target)
 		fmt.Fprintf(out, "  Mode: %s\n", p.Mode)

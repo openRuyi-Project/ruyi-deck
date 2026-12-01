@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,12 +93,66 @@ func extractArgValue(args []string, prefix string) string {
 }
 
 func hasArg(args []string, want string) bool {
-	for _, a := range args {
-		if a == want {
-			return true
-		}
+	return slices.Contains(args, want)
+}
+
+func isReposyncHelpArgs(args []string) bool {
+	return slices.Equal(args, []string{dnfReleaseverArg, "reposync", "--help"})
+}
+
+func TestBuildReposyncArgs(t *testing.T) {
+	tests := []struct {
+		name         string
+		target       string
+		sourceURL    string
+		downloadPath string
+		deleteFlag   bool
+		want         []string
+	}{
+		{
+			name:         "initial sync without delete",
+			target:       "rva23",
+			sourceURL:    "https://repo.build.openruyi.cn/openruyi/riscv64",
+			downloadPath: "/data/boat/creek/.reposync-EXAMPLE",
+			deleteFlag:   false,
+			want: []string{
+				"--releasever=0",
+				"--repofrompath=rva23,https://repo.build.openruyi.cn/openruyi/riscv64",
+				"--setopt=rva23.skip_if_unavailable=False",
+				"reposync",
+				"--repoid=rva23",
+				"--download-path=/data/boat/creek/.reposync-EXAMPLE",
+				"--download-metadata",
+			},
+		},
+		{
+			name:         "incremental sync with delete",
+			target:       "rva20",
+			sourceURL:    "https://repo.build.openruyi.cn/openruyi/rva20",
+			downloadPath: "/data/boat/creek",
+			deleteFlag:   true,
+			want: []string{
+				"--releasever=0",
+				"--repofrompath=rva20,https://repo.build.openruyi.cn/openruyi/rva20",
+				"--setopt=rva20.skip_if_unavailable=False",
+				"reposync",
+				"--repoid=rva20",
+				"--download-path=/data/boat/creek",
+				"--download-metadata",
+				"--delete",
+			},
+		},
 	}
-	return false
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildReposyncArgs(tc.target, tc.sourceURL, tc.downloadPath, tc.deleteFlag)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("buildReposyncArgs(%q, %q, %q, %t) = %v, want %v",
+					tc.target, tc.sourceURL, tc.downloadPath, tc.deleteFlag, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestSyncRollingInitialAndIncrementalAndURLMapping(t *testing.T) {
@@ -112,7 +167,7 @@ func TestSyncRollingInitialAndIncrementalAndURLMapping(t *testing.T) {
 
 	runner := &fakeRunner{}
 	runner.runFn = func(_ context.Context, spec process.Spec) error {
-		if len(spec.Args) == 2 && spec.Args[0] == "reposync" && spec.Args[1] == "--help" {
+		if isReposyncHelpArgs(spec.Args) {
 			return nil
 		}
 		target := extractArgValue(spec.Args, "--repoid=")
@@ -132,13 +187,19 @@ func TestSyncRollingInitialAndIncrementalAndURLMapping(t *testing.T) {
 		t.Fatalf("SyncRolling failed: %v", err)
 	}
 
-	// Expected calls: reposync --help, then rva20 (incremental), rva23 (initial), x86_64 (initial).
+	// Expected calls: --releasever=0 reposync --help, then rva20 (incremental), rva23 (initial), x86_64 (initial).
 	if len(runner.calls) != 4 {
 		t.Fatalf("dnf call count = %d, want 4", len(runner.calls))
+	}
+	if !isReposyncHelpArgs(runner.calls[0].Args) {
+		t.Errorf("plugin check args = %v, want [%s reposync --help]", runner.calls[0].Args, dnfReleaseverArg)
 	}
 
 	// rva20: incremental with --delete
 	c1 := runner.calls[1].Args
+	if len(c1) == 0 || c1[0] != dnfReleaseverArg {
+		t.Errorf("rva20 args = %v, want leading %s", c1, dnfReleaseverArg)
+	}
 	if extractArgValue(c1, "--repofrompath=") != "rva20,https://repo.build.openruyi.cn/openruyi/rva20" {
 		t.Errorf("rva20 repofrompath = %q", extractArgValue(c1, "--repofrompath="))
 	}
@@ -148,6 +209,9 @@ func TestSyncRollingInitialAndIncrementalAndURLMapping(t *testing.T) {
 
 	// rva23: mapped to riscv64, initial in temp dir without --delete
 	c2 := runner.calls[2].Args
+	if len(c2) == 0 || c2[0] != dnfReleaseverArg {
+		t.Errorf("rva23 args = %v, want leading %s", c2, dnfReleaseverArg)
+	}
 	if extractArgValue(c2, "--repofrompath=") != "rva23,https://repo.build.openruyi.cn/openruyi/riscv64" {
 		t.Errorf("rva23 repofrompath = %q", extractArgValue(c2, "--repofrompath="))
 	}
@@ -160,6 +224,9 @@ func TestSyncRollingInitialAndIncrementalAndURLMapping(t *testing.T) {
 
 	// x86_64: empty existing dir -> initial in temp dir, published via rename
 	c3 := runner.calls[3].Args
+	if len(c3) == 0 || c3[0] != dnfReleaseverArg {
+		t.Errorf("x86_64 args = %v, want leading %s", c3, dnfReleaseverArg)
+	}
 	if hasArg(c3, "--delete") {
 		t.Errorf("x86_64 empty dir initial sync must not pass --delete: %v", c3)
 	}
@@ -250,6 +317,12 @@ func TestSyncRollingDryRunHasNoSideEffects(t *testing.T) {
 	if !strings.Contains(out.String(), "https://repo.build.openruyi.cn/openruyi/riscv64") {
 		t.Errorf("dry-run output missing resolved source URL:\n%s", out.String())
 	}
+	if !strings.Contains(out.String(), "dnf --releasever=0 reposync --help") {
+		t.Errorf("dry-run output missing plugin check command with --releasever=0:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "Command: dnf --releasever=0 --repofrompath=rva23,") {
+		t.Errorf("dry-run output missing reposync command with --releasever=0:\n%s", out.String())
+	}
 }
 
 func TestArchiveRollingPathFileURLNoDeleteAndConflict(t *testing.T) {
@@ -259,7 +332,7 @@ func TestArchiveRollingPathFileURLNoDeleteAndConflict(t *testing.T) {
 
 	runner := &fakeRunner{}
 	runner.runFn = func(_ context.Context, spec process.Spec) error {
-		if len(spec.Args) == 2 && spec.Args[0] == "reposync" && spec.Args[1] == "--help" {
+		if isReposyncHelpArgs(spec.Args) {
 			return nil
 		}
 		target := extractArgValue(spec.Args, "--repoid=")
@@ -281,7 +354,14 @@ func TestArchiveRollingPathFileURLNoDeleteAndConflict(t *testing.T) {
 		t.Fatalf("ArchiveRolling rva23 failed: %v", err)
 	}
 
+	if !isReposyncHelpArgs(runner.calls[0].Args) {
+		t.Errorf("archive plugin check args = %v, want [%s reposync --help]", runner.calls[0].Args, dnfReleaseverArg)
+	}
+
 	c := runner.calls[1].Args
+	if len(c) == 0 || c[0] != dnfReleaseverArg {
+		t.Errorf("archive args = %v, want leading %s", c, dnfReleaseverArg)
+	}
 	if hasArg(c, "--delete") {
 		t.Fatalf("archive must never pass --delete: %v", c)
 	}
