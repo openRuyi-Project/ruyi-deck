@@ -54,7 +54,21 @@ func buildTestZIP(t *testing.T, entries []zipEntrySpec) []byte {
 	return buf.Bytes()
 }
 
-func TestGitHubActionsCrossPageSelectionAndCaching(t *testing.T) {
+type testWorkflowRunsPayload struct {
+	TotalCount   int                   `json:"total_count"`
+	WorkflowRuns []testWorkflowRunItem `json:"workflow_runs"`
+}
+
+type testWorkflowRunItem struct {
+	ID         int64  `json:"id"`
+	RunNumber  int64  `json:"run_number"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	CreatedAt  string `json:"created_at"`
+	UpdatedAt  string `json:"updated_at"`
+}
+
+func TestGitHubActionsSelectionIgnoresUpdatedAtAndCachesZIP(t *testing.T) {
 	const testToken = "ghp_secret_actions_token_12345"
 	zipTime := time.Date(2026, 11, 11, 6, 0, 0, 0, time.UTC)
 	zipPayload := buildTestZIP(t, []zipEntrySpec{
@@ -74,33 +88,77 @@ func TestGitHubActionsCrossPageSelectionAndCaching(t *testing.T) {
 		case r.URL.Path == "/repos/openRuyi-Project/openRuyi-zero/actions/workflows/build.yml/runs":
 			runsRequests++
 			page := r.URL.Query().Get("page")
-			if page == "1" {
-				// 100 entries on page 1 so pagination continues to page 2.
-				runs := make([]workflowRun, 100)
-				for i := range runs {
-					runs[i] = workflowRun{
-						ID:         int64(100 + i),
-						Status:     "completed",
-						Conclusion: "success",
-						UpdatedAt:  "2026-11-10T01:00:00Z",
-					}
-				}
-				// Add a newer timestamp run with smaller ID to test tie-breaking against page 2.
-				runs[0] = workflowRun{ID: 500, Status: "completed", Conclusion: "success", UpdatedAt: "2026-11-11T10:00:00Z"}
-				// Add an incomplete run with an even newer timestamp that must be ignored.
-				runs[1] = workflowRun{ID: 999, Status: "in_progress", Conclusion: "", UpdatedAt: "2026-11-12T00:00:00Z"}
-				_ = json.NewEncoder(w).Encode(workflowRunsResponse{TotalCount: 102, WorkflowRuns: runs})
+			if page != "1" {
+				t.Errorf("unexpected pagination request for page %q after page 1 already had qualifying runs", page)
+				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			// Page 2 has run 600 with same updated_at as run 500 -> higher ID 600 must win!
-			_ = json.NewEncoder(w).Encode(workflowRunsResponse{
-				TotalCount: 102,
-				WorkflowRuns: []workflowRun{
-					{ID: 600, Status: "completed", Conclusion: "success", UpdatedAt: "2026-11-11T10:00:00Z"},
-					{ID: 601, Status: "completed", Conclusion: "failure", UpdatedAt: "2026-11-12T10:00:00Z"},
-				},
-			})
-		case r.URL.Path == "/repos/openRuyi-Project/openRuyi-zero/actions/runs/600/artifacts":
+			// Fill a full page with TotalCount > 100 to confirm scanning stops
+			// once page 1 yields a qualifying completed successful run.
+			runs := make([]testWorkflowRunItem, 100)
+			for i := range runs {
+				runs[i] = testWorkflowRunItem{
+					ID:         int64(100 + i),
+					RunNumber:  int64(1 + i),
+					Status:     "completed",
+					Conclusion: "success",
+					CreatedAt:  "2026-05-01T01:00:00Z",
+					UpdatedAt:  "2026-05-01T01:05:00Z",
+				}
+			}
+			// Stale run whose updated_at was bumped by GitHub background cleanup must not win.
+			runs[0] = testWorkflowRunItem{
+				ID:         25154418831,
+				RunNumber:  20,
+				Status:     "completed",
+				Conclusion: "success",
+				CreatedAt:  "2026-04-30T08:03:12Z",
+				UpdatedAt:  "2026-12-01T02:07:36Z",
+			}
+			// Non-completed and non-success runs with newer created_at must be ignored.
+			runs[1] = testWorkflowRunItem{
+				ID:         99999999998,
+				RunNumber:  40,
+				Status:     "in_progress",
+				Conclusion: "",
+				CreatedAt:  "2026-12-01T00:00:00Z",
+				UpdatedAt:  "2026-12-01T00:01:00Z",
+			}
+			runs[2] = testWorkflowRunItem{
+				ID:         99999999999,
+				RunNumber:  41,
+				Status:     "completed",
+				Conclusion: "failure",
+				CreatedAt:  "2026-12-01T01:00:00Z",
+				UpdatedAt:  "2026-12-01T01:05:00Z",
+			}
+			// Tie on created_at: run_number beats ID, and ID breaks ties on equal run_number.
+			runs[3] = testWorkflowRunItem{
+				ID:         36552878999,
+				RunNumber:  35,
+				Status:     "completed",
+				Conclusion: "success",
+				CreatedAt:  "2026-09-29T10:00:56Z",
+				UpdatedAt:  "2026-09-29T10:04:18Z",
+			}
+			runs[4] = testWorkflowRunItem{
+				ID:         36552878831,
+				RunNumber:  36,
+				Status:     "completed",
+				Conclusion: "success",
+				CreatedAt:  "2026-09-29T10:00:56Z",
+				UpdatedAt:  "2026-09-29T10:04:18Z",
+			}
+			runs[5] = testWorkflowRunItem{
+				ID:         36552878832,
+				RunNumber:  36,
+				Status:     "completed",
+				Conclusion: "success",
+				CreatedAt:  "2026-09-29T10:00:56Z",
+				UpdatedAt:  "2026-09-29T10:04:18Z",
+			}
+			_ = json.NewEncoder(w).Encode(testWorkflowRunsPayload{TotalCount: 150, WorkflowRuns: runs})
+		case r.URL.Path == "/repos/openRuyi-Project/openRuyi-zero/actions/runs/36552878832/artifacts":
 			_ = json.NewEncoder(w).Encode(runArtifactsResponse{
 				TotalCount: 2,
 				Artifacts: []runArtifact{
@@ -149,8 +207,8 @@ func TestGitHubActionsCrossPageSelectionAndCaching(t *testing.T) {
 		t.Fatalf("fetch 2 failed: %v", err)
 	}
 
-	if zipDownloads != 1 || runsRequests != 2 {
-		t.Fatalf("expected 1 ZIP download and 2 paginated runs calls, got zip=%d runs=%d", zipDownloads, runsRequests)
+	if zipDownloads != 1 || runsRequests != 1 {
+		t.Fatalf("got zipDownloads=%d runsRequests=%d, want 1 and 1", zipDownloads, runsRequests)
 	}
 	if strings.Contains(logBuf.String(), testToken) {
 		t.Fatal("token leaked into logs")
@@ -158,11 +216,101 @@ func TestGitHubActionsCrossPageSelectionAndCaching(t *testing.T) {
 
 	body, err := os.ReadFile(dst2)
 	if err != nil || string(body) != "kernel-data" {
-		t.Fatalf("extracted kernel = %q, err=%v", string(body), err)
+		t.Fatalf("extracted kernel = %q, err=%v, want %q", string(body), err, "kernel-data")
 	}
 	fi, _ := os.Stat(dst2)
 	if !fi.ModTime().UTC().Equal(zipTime) {
 		t.Errorf("extracted mtime = %v, want %v", fi.ModTime().UTC(), zipTime)
+	}
+}
+
+func TestGitHubActionsPaginationFallbackWhenPageHasNoQualifyingRun(t *testing.T) {
+	const testToken = "ghp_secret_actions_token_67890"
+	var runsRequests int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/openRuyi-Project/openRuyi-zero/actions/workflows/build.yml/runs" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		runsRequests++
+		switch r.URL.Query().Get("page") {
+		case "1":
+			runs := make([]testWorkflowRunItem, 100)
+			for i := range runs {
+				runs[i] = testWorkflowRunItem{
+					ID:         int64(1000 + i),
+					RunNumber:  int64(100 + i),
+					Status:     "in_progress",
+					Conclusion: "",
+					CreatedAt:  "2026-11-12T00:00:00Z",
+					UpdatedAt:  "2026-11-12T00:01:00Z",
+				}
+			}
+			runs[0].Status = "completed"
+			runs[0].Conclusion = "failure"
+			runs[1].Status = "completed"
+			runs[1].Conclusion = "success"
+			runs[1].CreatedAt = ""
+			runs[2].Status = "completed"
+			runs[2].Conclusion = "success"
+			runs[2].CreatedAt = "not-a-timestamp"
+			_ = json.NewEncoder(w).Encode(testWorkflowRunsPayload{TotalCount: 250, WorkflowRuns: runs})
+		case "2":
+			runs := make([]testWorkflowRunItem, 100)
+			for i := range runs {
+				runs[i] = testWorkflowRunItem{
+					ID:         int64(200 + i),
+					RunNumber:  int64(10 + i),
+					Status:     "completed",
+					Conclusion: "success",
+					CreatedAt:  "2026-04-30T08:03:12Z",
+					UpdatedAt:  "2026-12-01T02:07:36Z",
+				}
+			}
+			runs[0] = testWorkflowRunItem{
+				ID:         600,
+				RunNumber:  36,
+				Status:     "completed",
+				Conclusion: "success",
+				CreatedAt:  "2026-09-29T10:00:56Z",
+				UpdatedAt:  "2026-09-29T10:04:18Z",
+			}
+			_ = json.NewEncoder(w).Encode(testWorkflowRunsPayload{TotalCount: 250, WorkflowRuns: runs})
+		default:
+			t.Errorf("unexpected pagination request for page %q after page 2 yielded a qualifying run", r.URL.Query().Get("page"))
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	gh := config.GitHubActionsConfig{
+		Owner:        "openRuyi-Project",
+		Repository:   "openRuyi-zero",
+		Workflow:     "build.yml",
+		ArtifactName: "output",
+		Token:        testToken,
+	}
+	fetcher := &sourceFetcher{
+		cfg: &config.Config{
+			Sources: config.SourcesConfig{
+				Dailybuild: config.DailybuildSourcesConfig{GitHub: gh},
+			},
+		},
+		httpClient:       WrapHTTPClient(srv.Client()),
+		githubAPIBaseURL: srv.URL,
+		cacheDir:         t.TempDir(),
+		out:              &bytes.Buffer{},
+	}
+
+	got, err := fetcher.findLatestSuccessfulWorkflowRun(context.Background(), gh)
+	if err != nil {
+		t.Fatalf("findLatestSuccessfulWorkflowRun() unexpected error: %v", err)
+	}
+	if got.ID != 600 {
+		t.Errorf("findLatestSuccessfulWorkflowRun() ID = %d, want 600", got.ID)
+	}
+	if runsRequests != 2 {
+		t.Errorf("runsRequests = %d, want 2", runsRequests)
 	}
 }
 

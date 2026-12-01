@@ -40,9 +40,10 @@ type workflowRunsResponse struct {
 
 type workflowRun struct {
 	ID         int64  `json:"id"`
+	RunNumber  int64  `json:"run_number"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
-	UpdatedAt  string `json:"updated_at"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type runArtifactsResponse struct {
@@ -137,9 +138,15 @@ func (s *sourceFetcher) downloadGitHubActionsZIP(ctx context.Context) (string, i
 	return zipPath, bestRun.ID, art.ID, nil
 }
 
+// findLatestSuccessfulWorkflowRun queries the workflow runs API with status=success
+// and returns the newest completed successful run by immutable creation metadata.
+//
+// GitHub returns workflow runs ordered by created_at descending, so scanning
+// stops once a page yields at least one qualifying run; subsequent pages are
+// fetched only when earlier pages contain no qualifying completed run.
 func (s *sourceFetcher) findLatestSuccessfulWorkflowRun(ctx context.Context, gh config.GitHubActionsConfig) (workflowRun, error) {
 	var best workflowRun
-	var bestTime time.Time
+	var bestCreated time.Time
 	found := false
 
 	for page := 1; ; page++ {
@@ -160,20 +167,23 @@ func (s *sourceFetcher) findLatestSuccessfulWorkflowRun(ctx context.Context, gh 
 		}
 
 		for _, run := range resp.WorkflowRuns {
-			if run.ID <= 0 || run.Status != "completed" || run.Conclusion != "success" || run.UpdatedAt == "" {
+			if run.ID <= 0 || run.Status != "completed" || run.Conclusion != "success" || run.CreatedAt == "" {
 				continue
 			}
-			updated, err := time.Parse(time.RFC3339Nano, run.UpdatedAt)
-			if err != nil {
+			created, err := time.Parse(time.RFC3339Nano, run.CreatedAt)
+			if err != nil || created.IsZero() {
 				continue
 			}
-			if !found || updated.After(bestTime) || (updated.Equal(bestTime) && run.ID > best.ID) {
+			if !found || isNewerWorkflowRun(run, created, best, bestCreated) {
 				best = run
-				bestTime = updated
+				bestCreated = created
 				found = true
 			}
 		}
 
+		if found {
+			break
+		}
 		if len(resp.WorkflowRuns) < githubPerPage {
 			break
 		}
@@ -186,6 +196,20 @@ func (s *sourceFetcher) findLatestSuccessfulWorkflowRun(ctx context.Context, gh 
 		return workflowRun{}, fmt.Errorf("no completed successful workflow run found for %s/%s workflow %s", gh.Owner, gh.Repository, gh.Workflow)
 	}
 	return best, nil
+}
+
+// isNewerWorkflowRun compares two completed workflow runs using immutable
+// creation metadata (created_at, then run_number, then id). It intentionally
+// ignores updated_at because GitHub background retention jobs can bump
+// updated_at on old runs whose artifacts have already expired.
+func isNewerWorkflowRun(cand workflowRun, candCreated time.Time, best workflowRun, bestCreated time.Time) bool {
+	if !candCreated.Equal(bestCreated) {
+		return candCreated.After(bestCreated)
+	}
+	if cand.RunNumber != best.RunNumber {
+		return cand.RunNumber > best.RunNumber
+	}
+	return cand.ID > best.ID
 }
 
 func (s *sourceFetcher) findUniqueRunArtifact(ctx context.Context, gh config.GitHubActionsConfig, runID int64) (runArtifact, error) {
